@@ -51,10 +51,21 @@ then, and for any order that waits for a person. A market order is priced
 at the engine's mark. --cancel pulls a resting order this agent placed, by
 the clientOrderId its decision carries, which this command prints.
 --valid-for is the deadline the agent sets: an order still waiting for a
-person past it expires, and nothing is forwarded after it.`,
+person past it expires, and nothing is forwarded after it. Without it an
+order gets 5m, which leaves a person time to approve it, and a cancel 1m.
+An order allowed at once can still go out up to the deadline later if the
+signer is not running, so pass a shorter deadline for a market order that
+must not go out late. An order sent in one step that needs approval, with
+a deadline under 70s, can never be sent: the command says so and fails.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			o.engineSet = cmd.Flags().Changed("engine")
+			if !cmd.Flags().Changed("valid-for") {
+				o.validFor = signer.DefaultOrderDeadline
+				if o.cancel != "" {
+					o.validFor = signer.DefaultCancelDeadline
+				}
+			}
 			switch {
 			case o.validFor <= 0 || o.validFor > 24*time.Hour:
 				return errors.New("--valid-for must be between 1s and 24h")
@@ -84,7 +95,7 @@ person past it expires, and nothing is forwarded after it.`,
 	f.BoolVar(&o.market, "market", false, "market order, priced at the engine's mark")
 	f.StringVar(&o.leverage, "leverage", "", "leverage, decimal string (optional)")
 	f.BoolVar(&o.reduceOnly, "reduce-only", false, "the order may only reduce the position")
-	f.DurationVar(&o.validFor, "valid-for", time.Minute, "the agent's deadline for the order; at most 24h")
+	f.DurationVar(&o.validFor, "valid-for", signer.DefaultOrderDeadline, "the agent's deadline for the order (1m for a cancel when not given); at most 24h")
 	f.StringVar(&o.cancel, "cancel", "", "pull the resting order with this clientOrderId (msh-…) instead of placing one")
 	f.BoolVar(&o.channel, "channel", false, "leave the venue request to the engine and the running signer, even where one-shot is possible")
 	return cmd
@@ -215,6 +226,11 @@ func propose(ctx context.Context, o proposeOptions, out io.Writer) error {
 	}
 	if d.ApprovalId != nil {
 		fmt.Fprintf(out, "  parked for approval %s\n", *d.ApprovalId)
+	}
+	// The decision is printed first, so its id is on the screen. Nothing is
+	// proposed again here: the person, or the script, does that.
+	if validFor, short := signer.TooShortForApproval(d); short {
+		return errors.New(signer.TooShortForApprovalMessage(validFor))
 	}
 	return nil
 }
