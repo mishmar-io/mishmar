@@ -42,5 +42,5 @@ export type {
 } from "./data.ts";
 export { fromWire, isDecimal, rfc3339, sign, signingBytes, toWire, validate } from "./proposal.ts";
 export type { Kind, OrderType, Proposal, Scheme, Side, VenueMessage, WireProposal } from "./proposal.ts";
-export { Signer, downloadBinary, findBinary, platformName, RELEASE, RELEASES } from "./signer.ts";
+export { APPROVAL_DEADLINE_SECONDS, APPROVED_SENT_AFTER_MS, DeadlineTooShortError, Signer, downloadBinary, findBinary, platformName, RELEASE, RELEASES } from "./signer.ts";
 export type { ConnectOptions, FindBinaryOptions, OrderIntent, SignerOptions } from "./signer.ts";

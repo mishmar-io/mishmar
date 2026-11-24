@@ -272,13 +272,20 @@ export class Client {
     return (await this.#agentCall("GET", accountPath(connectedAccountId, "/equity"), { query })) as EquitySeries;
   }
 
-  /** Poll a decision until it no longer waits for a person, or until timeoutMs; returns the last read. */
-  async wait(decisionId: string, { timeoutMs = 60_000, intervalMs = 1_000 } = {}): Promise<Decision> {
-    const deadline = Date.now() + timeoutMs;
+  /**
+   * Poll a decision until it no longer waits for a person, or until timeoutMs;
+   * returns the last read. Without timeoutMs it waits until the order's
+   * deadline (`proposal.expiresAt` of the first read), or 60 s when the
+   * decision names none.
+   */
+  async wait(decisionId: string, { timeoutMs, intervalMs = 1_000 }: { timeoutMs?: number; intervalMs?: number } = {}): Promise<Decision> {
+    const start = Date.now();
+    let deadline = timeoutMs === undefined ? undefined : start + timeoutMs;
     for (;;) {
       const d = await this.decision(decisionId);
-      if (resolved(d) || Date.now() >= deadline) return d;
-      await new Promise((r) => setTimeout(r, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+      const end = (deadline ??= expiresAtOf(d) ?? start + WAIT_WITHOUT_DEADLINE_MS);
+      if (resolved(d) || Date.now() >= end) return d;
+      await new Promise((r) => setTimeout(r, Math.min(intervalMs, Math.max(0, end - Date.now()))));
     }
   }
 
@@ -365,4 +372,20 @@ export class Client {
 export function resolved(d: Decision): boolean {
   if (d.verdict !== "require_approval") return true;
   return RESOLVED_APPROVAL.has(d.approval?.status ?? "");
+}
+
+/** How long `wait` polls without a timeout when the decision names no deadline. */
+export const WAIT_WITHOUT_DEADLINE_MS = 60_000;
+
+/** A time the decision carries as a string, in ms since the epoch; `undefined` when it is missing or does not parse. */
+export function timeOf(value: unknown): number | undefined {
+  if (typeof value !== "string") return undefined;
+  const t = Date.parse(value);
+  return Number.isNaN(t) ? undefined : t;
+}
+
+/** The decision's `proposal.expiresAt` in ms since the epoch, when it has one that parses. */
+export function expiresAtOf(d: Decision): number | undefined {
+  const proposal = d.proposal as { expiresAt?: unknown } | null | undefined;
+  return timeOf(proposal?.expiresAt);
 }
