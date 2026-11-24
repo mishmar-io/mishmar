@@ -17,13 +17,20 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from mishmar import EngineError, Signer, download_binary, find_binary
+from mishmar import (
+    DeadlineTooShort,
+    EngineError,
+    Signer,
+    download_binary,
+    find_binary,
+)
 
 FAKE = textwrap.dedent(
     """\
     #!/usr/bin/env python3
     # A stand-in for `mishmar signer run --local ADDR`: serves the local API.
     import json, os, socketserver, sys, time
+    from datetime import datetime, timedelta, timezone
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     args = sys.argv[1:]
@@ -45,6 +52,7 @@ FAKE = textwrap.dedent(
         threading.Thread(target=watch, daemon=True).start()
 
     class H(BaseHTTPRequestHandler):
+        held, reads, soon = 0, 0, None
         def log_message(self, *a):
             pass
         def _send(self, status, body):
@@ -66,6 +74,16 @@ FAKE = textwrap.dedent(
                 self._send(200, {"agentId": "agt_1", "keyId": "key_1", "engine": "http://e/v1", "venueKeys": ["vk_1"], "config": config, "args": args, "apiKey": os.environ.get("MISHMAR_API_KEY", "")})
             elif path == "/positions":
                 self._send(200, [{"symbol": "BTC", "size": "0.001"}])
+            elif path == "/held":
+                self._send(200, {"proposals": H.held})
+            elif path == "/decisions/dec_soon":
+                # Waits for a person, and its deadline is 0.6 s after the
+                # first read of it.
+                H.reads += 1
+                if H.soon is None:
+                    H.soon = datetime.now(timezone.utc) + timedelta(seconds=0.6)
+                self._send(200, {"id": "dec_soon", "verdict": "require_approval", "reads": H.reads,
+                                 "proposal": {"kind": "order", "expiresAt": H.soon.isoformat()}})
             elif path == "/decisions/dec_bad":
                 self._send(422, {"code": "validation", "message": "no such decision"})
             elif path.startswith("/decisions/"):
@@ -81,7 +99,20 @@ FAKE = textwrap.dedent(
                 return
             n = int(self.headers.get("Content-Length", "0"))
             body = json.loads(self.rfile.read(n) or b"{}")
-            if self.path == "/propose":
+            if self.path == "/propose" and body.get("symbol") == "HELD":
+                # An order a rule sent to a person, as the engine records it:
+                # the deadline counted from the proposal's own time, and the
+                # one-step message unless the intent asked for the channel.
+                H.held += 1
+                at = datetime(2026, 11, 24, 9, 0, 0, tzinfo=timezone.utc)
+                end = at + timedelta(seconds=body["validForSeconds"])
+                d = {"id": "dec_held", "verdict": "require_approval", "approvalId": "apr_1",
+                     "proposal": {"kind": "order", "expiresAt": end.isoformat().replace("+00:00", "Z")},
+                     "submission": {"proposedAt": "2026-11-24T09:00:00Z"}}
+                if not body.get("channel"):
+                    d["submission"]["venueMessage"] = {"venueKeyId": "vk_1"}
+                self._send(200, d)
+            elif self.path == "/propose":
                 self._send(200, {"id": "dec_1", "verdict": "allow", "intent": body})
             else:
                 self._send(404, {"code": "not_found", "message": self.path})
@@ -135,6 +166,12 @@ def test_signer_runs_the_binary_and_proposes_through_it(fake_binary, tmp_path):
             c["intent"]["kind"] == "cancel"
             and c["intent"]["targetClientOrderId"] == "msh-1-abc"
         )
+        # Without valid_for an order's deadline is 300 seconds and a cancel's 60.
+        assert c["intent"]["validForSeconds"] == 60
+        d = s.order("ta_1", "BTC", "buy", "0.001", price="79500")
+        assert d["intent"]["validForSeconds"] == 300
+        d = s.order("ta_1", "BTC", "buy", "0.001", price="79500", valid_for=900)
+        assert d["intent"]["validForSeconds"] == 900
         assert s.positions() == [{"symbol": "BTC", "size": "0.001"}]
         assert s.decision("dec_7")["id"] == "dec_7"
         assert (
@@ -195,6 +232,76 @@ def test_signer_reports_a_child_that_exits(fake_binary, monkeypatch):
     with pytest.raises(RuntimeError) as err:
         Signer(binary=fake_binary).start()
     assert "status 3" in str(err.value) and "refusing to start" in str(err.value)
+
+
+def test_order_fails_at_once_when_it_can_never_be_approved_in_time(
+    fake_binary, tmp_path
+):
+    config = tmp_path / "agent.json"
+    config.write_text("{}")
+    with Signer(str(config), binary=fake_binary, start_timeout=10) as s:
+        # Sent in one step, needs approval, 60 seconds: it will not be sent.
+        with pytest.raises(DeadlineTooShort) as err:
+            s.order("ta_1", "HELD", "buy", "0.001", price="79500", valid_for=60)
+        assert str(err.value) == (
+            "This order needs approval, and its deadline (60 s) is too short: an "
+            "approved order is sent no sooner than 70 seconds after it was proposed, "
+            "so this one will not be sent. Propose it again with a deadline of at "
+            "least 180 seconds."
+        )
+        assert err.value.valid_for == 60
+        assert err.value.decision["id"] == "dec_held"
+        assert err.value.decision["approvalId"] == "apr_1"
+        # Nothing was proposed a second time on its account.
+        assert s._request("GET", "/held") == {"proposals": 1}
+        with pytest.raises(DeadlineTooShort) as err:
+            s.order("ta_1", "HELD", "buy", "0.001", price="79500", valid_for=69)
+        assert err.value.valid_for == 69
+        # Seventy seconds or more leaves room for an approval: the decision
+        # comes back as it is, and so does the default's.
+        for valid_for in (70, 179, 300):
+            d = s.order(
+                "ta_1", "HELD", "buy", "0.001", price="79500", valid_for=valid_for
+            )
+            assert d["verdict"] == "require_approval"
+        assert s.order("ta_1", "HELD", "buy", "0.001", price="1")["id"] == "dec_held"
+        # Signed through the channel, an order is not held: no error.
+        d = s.order(
+            "ta_1", "HELD", "buy", "0.001", price="79500", valid_for=60, channel=True
+        )
+        assert (
+            d["verdict"] == "require_approval" and "venueMessage" not in d["submission"]
+        )
+        # propose() hands the decision back whatever it says.
+        d = s.propose(
+            {
+                "connectedAccountId": "ta_1",
+                "symbol": "HELD",
+                "side": "buy",
+                "size": "0.001",
+                "price": "79500",
+                "validForSeconds": 60,
+            }
+        )
+        assert d["id"] == "dec_held"
+        assert s._request("GET", "/held") == {"proposals": 8}
+
+
+def test_wait_without_a_timeout_ends_at_the_orders_deadline(fake_binary, tmp_path):
+    config = tmp_path / "agent.json"
+    config.write_text("{}")
+    with Signer(str(config), binary=fake_binary, start_timeout=10) as s:
+        started = time.monotonic()
+        d = s.wait("dec_soon", interval=0.05)
+        took = time.monotonic() - started
+        # The deadline is 0.6 s after the first read: it was polled until
+        # then, not once and not for a minute.
+        assert d["verdict"] == "require_approval" and d["reads"] >= 5
+        assert 0.5 <= took < 5
+        # A timeout that is given is used as given, whatever the deadline.
+        started = time.monotonic()
+        s.wait("dec_soon", timeout=0, interval=0.05)
+        assert time.monotonic() - started < 0.5
 
 
 def test_find_binary_order(fake_binary, tmp_path, monkeypatch):

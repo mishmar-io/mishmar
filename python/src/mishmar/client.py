@@ -18,11 +18,11 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any
 
-from ._time import rfc3339
+from ._time import parse_time, rfc3339
 from .agentkey import AgentKey, ParsedSecret, parse_secret
 from .data import (
     AccountPositionSnapshot,
@@ -363,13 +363,16 @@ class Client:
         )
 
     def wait(
-        self, decision_id: str, timeout: float = 60.0, interval: float = 1.0
+        self, decision_id: str, timeout: float | None = None, interval: float = 1.0
     ) -> dict[str, Any]:
         """Poll a decision until it is no longer waiting for a person, or
-        until timeout; returns the last decision read either way."""
-        deadline = time.monotonic() + timeout
+        until timeout; returns the last decision read either way. Without a
+        timeout it waits until the order's deadline, after which nothing is
+        forwarded for it (60 seconds when the decision carries none)."""
+        started = time.monotonic()
         while True:
             d = self.decision(decision_id)
+            deadline = wait_until(d, started, timeout)
             if resolved(d) or time.monotonic() >= deadline:
                 return d
             time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
@@ -521,6 +524,76 @@ class Client:
 def _account_path(connected_account_id: str, sub: str = "") -> str:
     """The agent-facing path of a connected account, or of one of its reads."""
     return f"/agent/connected-accounts/{urllib.parse.quote(connected_account_id, safe='')}{sub}"
+
+
+#: The soonest an approved order that was sent in one step goes to the venue,
+#: in seconds from when it was proposed, on the venue where that is soonest.
+APPROVED_SENT_AFTER = 70
+#: The deadline, in seconds, to give an order that may need approval.
+APPROVAL_DEADLINE = 180
+#: How long ``wait`` waits when it is given no timeout and the decision
+#: carries no deadline to wait until.
+DEFAULT_WAIT = 60.0
+
+
+class DeadlineTooShort(Exception):
+    """An order sent in one step needs approval, and its deadline is so short
+    that it cannot be sent whatever the person does. Nothing was sent again:
+    propose the order again with a longer deadline. ``decision`` is the
+    decision the engine returned and ``valid_for`` the order's deadline in
+    whole seconds."""
+
+    def __init__(self, decision: dict[str, Any], valid_for: int):
+        super().__init__(
+            f"This order needs approval, and its deadline ({valid_for} s) is too "
+            f"short: an approved order is sent no sooner than {APPROVED_SENT_AFTER} "
+            "seconds after it was proposed, so this one will not be sent. Propose "
+            f"it again with a deadline of at least {APPROVAL_DEADLINE} seconds."
+        )
+        self.decision, self.valid_for = decision, valid_for
+
+
+def too_short_for_approval(decision: Any) -> int | None:
+    """The deadline, in whole seconds, of an order sent in one step that now
+    waits for a person and cannot be sent in time whatever the person does;
+    ``None`` for every other decision.
+
+    It reads the decision alone: the verdict, the one-step message, and the
+    two times the engine recorded for the proposal, never this machine's
+    clock. A decision that lacks any of them, a cancel, an order signed
+    through the channel, and a deadline that leaves any room for an approval
+    give ``None``. It is a convenience: the caller is told at once instead
+    of when the approval comes too late."""
+    if not isinstance(decision, dict) or decision.get("verdict") != "require_approval":
+        return None
+    proposal, submission = decision.get("proposal"), decision.get("submission")
+    if not isinstance(proposal, dict) or not isinstance(submission, dict):
+        return None
+    if proposal.get("kind") != "order" or submission.get("venueMessage") is None:
+        return None
+    try:
+        proposed = parse_time(submission.get("proposedAt"))
+        expires = parse_time(proposal.get("expiresAt"))
+    except (TypeError, ValueError):
+        return None
+    valid_for = (expires - proposed).total_seconds()
+    if valid_for <= 0 or valid_for >= APPROVED_SENT_AFTER:
+        return None
+    return int(valid_for)
+
+
+def wait_until(decision: Any, started: float, timeout: float | None) -> float:
+    """When a wait that began at ``started`` (``time.monotonic()``) ends. With
+    a timeout, after it. Without one, at the decision's deadline, the moment
+    after which nothing is forwarded for it; or after ``DEFAULT_WAIT`` seconds
+    when the decision carries no deadline."""
+    if timeout is not None:
+        return started + timeout
+    try:
+        expires = parse_time(decision["proposal"]["expiresAt"])
+    except (KeyError, TypeError, ValueError):
+        return started + DEFAULT_WAIT
+    return time.monotonic() + (expires - datetime.now(UTC)).total_seconds()
 
 
 def resolved(decision: dict[str, Any]) -> bool:
