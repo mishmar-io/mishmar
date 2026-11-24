@@ -3,7 +3,7 @@ title: How do I add a kill switch and approval step to a trading bot?
 description: Put both outside the bot, where every order has to pass before it is signed. Pause lets a bot close positions and nothing else, Stop refuses everything but cancels, and an approval rule holds large orders for a person with a passkey. What each does, what the bot sees, and the code to handle it.
 sidebar:
   order: 5
-lastUpdated: 2026-11-15
+lastUpdated: 2026-11-24
 ---
 
 Put both outside the bot, at the point every order has to pass before it is signed. A kill switch written into the bot is a flag the bot can ignore, and an approval step written into the bot is a prompt the bot can skip: the bug or the bad prompt that sends the wrong order is the same one that skips the check. With Mishmar the kill switch and the approval step sit with the half of the trading key the bot does not have, so the bot only has to handle the answer.
@@ -41,7 +41,7 @@ What happens to a held order:
 4. At the moment you approve, the rules run again against the account as it is then. If a rule now blocks it, or a pause or stop is on, the approval is refused and the order stays held. If the numbers moved enough to change a rule's outcome since you looked, you are asked to confirm again.
 5. Approved, the order is signed by both halves and sent. Rejected or expired, it is dropped.
 
-A held order expires at the bot's own deadline for it or after 30 minutes, whichever comes first. The SDKs set that deadline to 60 seconds unless you say otherwise, so an order that may wait for a person needs a longer one: `valid_for` in Python, `validForSeconds` in TypeScript, and in the MCP server's `propose_order`.
+A held order expires at the bot's own deadline for it or after 30 minutes, whichever comes first. The SDKs set that deadline to 300 seconds unless you say otherwise, so an order that may wait for a person needs a longer one: `valid_for` in Python, `validForSeconds` in TypeScript, and in the MCP server's `propose_order`. An order allowed at once can still go out up to the deadline later if the signer is not running, so pass a shorter deadline for a market order that must not go out late.
 
 ## In the bot
 

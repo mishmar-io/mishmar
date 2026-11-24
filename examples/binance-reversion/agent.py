@@ -91,7 +91,7 @@ class Agent:
         return str(size.normalize())
 
     def market(
-        self, symbol: str, side: str, usd: str, valid_for: int = 60
+        self, symbol: str, side: str, usd: str, valid_for: int = 300
     ) -> dict[str, Any]:
         return {
             "connectedAccountId": self.ta,
@@ -292,7 +292,7 @@ def steps(sequence: str = "full") -> list[Step]:
             "orderType": "limit",
             "price": str(price),
             "reduceOnly": False,
-            "validForSeconds": 60,
+            "validForSeconds": 300,
         }
 
     def cancel_rest(a: Agent) -> dict[str, Any]:
@@ -336,6 +336,8 @@ def steps(sequence: str = "full") -> list[Step]:
             "size": size,
             "orderType": "market",
             "reduceOnly": True,
+            # A market exit must not go out late: a short deadline, not the
+            # default of 300 seconds.
             "validForSeconds": 60,
         }
 
