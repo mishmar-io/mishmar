@@ -3,7 +3,7 @@ title: Install the mishmar CLI
 description: Download the mishmar binary for macOS or Linux, check it against the release's checksums, and put it on the PATH of the machine your agent runs on. Update an existing install the same way.
 sidebar:
   order: 1
-lastUpdated: 2026-11-22
+lastUpdated: 2026-12-01
 ---
 
 The `mishmar` binary is the agent's side of Mishmar. It writes the agent's signer config, makes the agent's half of each trading key with Mishmar, runs the signer, and can propose orders from the command line. The Python and TypeScript SDKs run the same binary as a child process.
@@ -103,7 +103,7 @@ mishmar signer run
 If something else starts the binary for you:
 
 - **The Python and TypeScript SDKs** run the first binary they find: `$MISHMAR_BIN`, then the one on the PATH, then the newest under `~/.mishmar/bin/`. Upgrading the SDK package does not replace a binary they already find. After steps 1 to 4, restart your bot, and the signer it starts is the new version.
-- **AI apps (Claude Code, Cursor and the others).** Add the server to your app again and restart the app. This is required: an app you added before v0.6.0 keeps running the old version. The command is on Trade from Claude Code, Cursor or another AI app, and it names the current package. If you never installed `mishmar` yourself, you don't download anything: the package fetches the release it pins. If you put `mishmar` on your PATH yourself, the app runs that copy: do steps 1 to 4, then restart the app. Either way, the first Mishmar tool the app uses replaces the older background signer by itself. To check, run `npx -y mishmar@0.6 daemon status`: it prints the version that runs.
+- **AI apps (Claude Code, Cursor and the others).** Add the server to your app again and restart the app. This is required: an app you added before v0.6.0 keeps running the old version. The command is on Trade from Claude Code, Cursor or another AI app, and it names the current package. If you never installed `mishmar` yourself, you don't download anything: the package fetches the release it pins. If you put `mishmar` on your PATH yourself, the app runs that copy: do steps 1 to 4, then restart the app. Either way, the first Mishmar tool the app uses replaces the older background signer by itself. To check, run `npx -y mishmar@0.7 daemon status`: it prints the version that runs.
 
 ## When something goes wrong
 
