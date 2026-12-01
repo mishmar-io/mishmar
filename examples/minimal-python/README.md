@@ -11,6 +11,6 @@ python agent.py --connected-account ta_… --symbol BTC --size 0.001 --price 500
 ```
 
 `--symbol` is `BTC` on Hyperliquid and `BTCUSDT` on Binance. A price far from
-the market makes the order rest until the proposal expires (60 seconds), so
+the market makes the order rest until the proposal expires (600 seconds), so
 nothing fills. `--config` names the signer's config when it is not at
 `~/.mishmar/agent.json`.

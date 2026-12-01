@@ -20,8 +20,9 @@ def good():
 
 def test_sign_fills_times_and_verifies():
     p = good().sign(KEY)
+    # An order is good for five minutes unless it says otherwise.
     assert p.proposed_at is not None and p.expires_at == p.proposed_at + timedelta(
-        minutes=1
+        seconds=300
     )
     body = p.to_wire()
     assert body["signature"] == p.signature
@@ -110,3 +111,18 @@ def test_order_with_a_target_is_refused():
     p.target_client_order_id = "msh-x"
     with pytest.raises(ValueError, match="cancels only"):
         p.validate()
+
+
+def test_the_deadline_when_none_is_given():
+    # A cancel never waits for a person: one minute.
+    c = Proposal("rt_1", "BTC", kind="cancel", target_client_order_id="msh-1-abc")
+    proposed, expires = c.times()
+    assert expires - proposed == timedelta(seconds=60)
+    # A deadline that is given is used as given, for an order and a cancel.
+    p = good()
+    p.valid_for = timedelta(seconds=45)
+    proposed, expires = p.times()
+    assert expires - proposed == timedelta(seconds=45)
+    c.valid_for = timedelta(minutes=10)
+    proposed, expires = c.times()
+    assert expires - proposed == timedelta(minutes=10)

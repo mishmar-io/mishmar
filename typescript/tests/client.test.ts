@@ -5,6 +5,7 @@ import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { after, before, beforeEach, test } from "node:test";
 import { AgentKey, Client, EngineError, fromWire, sign, signingBytes, verify, verifyRequest } from "../src/index.ts";
 import type { WireProposal } from "../src/index.ts";
+import { waitCases } from "./waiting.ts";
 
 const KEY = AgentKey.fromSeed(Uint8Array.from({ length: 32 }, (_, i) => i));
 const PREFIX = "/v1";
@@ -129,6 +130,28 @@ test("wait polls until resolved", async () => {
   const d = await client.wait("dec_1", { timeoutMs: 5_000, intervalMs: 10 });
   assert.equal(d.approval?.status, "approved");
   assert.equal(seen.filter((r) => r.method === "GET").length, 2);
+});
+
+test("wait with no timeout stops at the order's deadline, through the engine", async () => {
+  decisions = [{ id: "dec_1", verdict: "require_approval", approval: { status: "pending" }, proposal: { kind: "order", expiresAt: new Date(Date.now() + 300).toISOString() } }];
+  const client = new Client(base, KEY, "key_a");
+  const start = Date.now();
+  const d = await client.wait("dec_1", { intervalMs: 50 });
+  const took = Date.now() - start;
+  assert.equal(d.approval?.status, "pending");
+  assert.ok(took >= 250 && took < 3_000, `took ${took} ms`);
+  assert.ok(seen.filter((r) => r.method === "GET").length >= 3);
+});
+
+// The Client's reads stood in for by its own fetch, so that wait() runs on a fake clock.
+waitCases("Client", (decisionAt, onRead) => {
+  let n = 0;
+  const fakeFetch = (async () => {
+    onRead();
+    return new Response(JSON.stringify(decisionAt(n++)), { headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  const client = new Client("http://engine.invalid/v1", KEY, "key_a", { fetch: fakeFetch });
+  return (options) => client.wait("dec_w", options);
 });
 
 test("another key is refused", async () => {

@@ -48,6 +48,12 @@ SCHEMES = ("frost-ed25519", "ecdsa-2p")
 SIDES = ("buy", "sell")
 ORDER_TYPES = ("limit", "market")
 
+#: The deadline a proposal gets when its caller names none. An order's leaves
+#: a person time to approve it when a rule asks for approval; a cancel never
+#: waits for a person and keeps a minute.
+DEFAULT_ORDER_VALID_FOR = timedelta(minutes=5)
+DEFAULT_CANCEL_VALID_FOR = timedelta(minutes=1)
+
 _DECIMAL = re.compile(r"^-?[0-9]+(\.[0-9]+)?$")
 
 
@@ -133,7 +139,10 @@ class Proposal:
     nonce: str = field(default_factory=new_nonce)
     proposed_at: datetime | None = None
     expires_at: datetime | None = None
-    valid_for: timedelta = timedelta(minutes=1)
+    #: How long the proposal is good for when ``expires_at`` is not set.
+    #: ``None`` means the default: five minutes for an order, which leaves a
+    #: person time to approve it, and one minute for a cancel.
+    valid_for: timedelta | None = None
     signature: str | None = None
 
     def validate(self) -> None:
@@ -187,14 +196,20 @@ class Proposal:
             raise ValueError("reduce_only must be a bool")
 
     def times(self) -> tuple[datetime, datetime]:
-        """The proposal's times, defaulting to now and now plus valid_for."""
+        """The proposal's times, defaulting to now and now plus valid_for
+        (five minutes for an order, one for a cancel, when that is not set)."""
         proposed = (
             _parse_time(self.proposed_at) if self.proposed_at else datetime.now(UTC)
         )
+        valid_for = self.valid_for
+        if valid_for is None:
+            valid_for = (
+                DEFAULT_CANCEL_VALID_FOR
+                if self.kind == "cancel"
+                else DEFAULT_ORDER_VALID_FOR
+            )
         expires = (
-            _parse_time(self.expires_at)
-            if self.expires_at
-            else proposed + self.valid_for
+            _parse_time(self.expires_at) if self.expires_at else proposed + valid_for
         )
         return proposed, expires
 

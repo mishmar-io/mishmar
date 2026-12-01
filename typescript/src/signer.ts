@@ -44,7 +44,7 @@ import * as http from "node:http";
 import * as net from "node:net";
 import { arch, homedir, platform, tmpdir } from "node:os";
 import * as path from "node:path";
-import { EngineError, resolved, when } from "./client.ts";
+import { EngineError, WAIT_WITHOUT_DEADLINE_MS, expiresAtOf, resolved, timeOf, when } from "./client.ts";
 import type { Decision, DecisionPage } from "./client.ts";
 import type { AccountPositionSnapshot, AccountTransactionPage, AgentIdentity, BalanceSnapshot, ConnectedAccount, EquityQuery, EquitySeries, TransactionQuery, When } from "./data.ts";
 
@@ -213,7 +213,7 @@ export interface OrderIntent {
   price?: string;
   reduceOnly?: boolean;
   leverage?: string;
-  /** How long the proposal stands, at most 86400; default 60. */
+  /** How long the proposal stands, at most 86400; default 300. */
   validForSeconds?: number;
   /** Leave the venue request to the engine and the signer's poller even where one-shot is possible. */
   channel?: boolean;
@@ -248,6 +248,58 @@ export interface ConnectOptions {
 }
 
 type Query = Record<string, string | number | undefined>;
+
+/**
+ * The soonest an approved order that was sent in one step goes to the venue,
+ * counted from when it was proposed, on the venue where that is soonest. An
+ * order of that kind with a shorter deadline is never sent once a rule asks a
+ * person for it.
+ */
+export const APPROVED_SENT_AFTER_MS = 70_000;
+/** The deadline, in seconds, to give an order that may need approval, on any venue. */
+export const APPROVAL_DEADLINE_SECONDS = 180;
+
+/**
+ * `Signer.order` was answered with a decision for an order sent in one step
+ * that waits for a person, with a deadline under APPROVED_SENT_AFTER_MS: it
+ * will not be sent whatever the person does. The decision is as the engine
+ * recorded it; nothing was proposed again. Propose the order again with a
+ * longer deadline.
+ */
+export class DeadlineTooShortError extends Error {
+  readonly decision: Decision;
+  /** The order's deadline, whole seconds from when it was proposed to when it expires. */
+  readonly validForSeconds: number;
+
+  constructor(decision: Decision, validForSeconds: number) {
+    super(
+      `This order needs approval, and its deadline (${validForSeconds} s) is too short: an approved order is sent no sooner than ${APPROVED_SENT_AFTER_MS / 1000} seconds after it was proposed, so this one will not be sent. Propose it again with a deadline of at least ${APPROVAL_DEADLINE_SECONDS} seconds.`,
+    );
+    this.name = "DeadlineTooShortError";
+    this.decision = decision;
+    this.validForSeconds = validForSeconds;
+  }
+}
+
+/**
+ * The deadline in ms of an order sent in one step that waits for a person,
+ * when it is too short for that order ever to be sent; `undefined` for any
+ * other decision, and for one that lacks a field this reads. It reads the
+ * decision alone (the verdict, the one-step message, and the two times the
+ * engine recorded), never this machine's clock.
+ */
+function tooShortForApproval(d: Decision): number | undefined {
+  const proposal = d.proposal as { kind?: unknown; expiresAt?: unknown } | null | undefined;
+  const submission = d.submission as { venueMessage?: unknown; proposedAt?: unknown } | null | undefined;
+  if (d.verdict !== "require_approval" || proposal?.kind !== "order") return undefined;
+  if (submission?.venueMessage === undefined || submission.venueMessage === null) return undefined;
+  const proposedAt = timeOf(submission.proposedAt);
+  const expiresAt = timeOf(proposal.expiresAt);
+  if (proposedAt === undefined || expiresAt === undefined) return undefined;
+  const validFor = expiresAt - proposedAt;
+  if (validFor <= 0 || validFor >= APPROVED_SENT_AFTER_MS) return undefined;
+  return validFor;
+}
 
 /**
  * The agent's signer, run as a child process and spoken to over its local API.
@@ -404,9 +456,18 @@ export class Signer {
     return (await this.#request("POST", "/propose", { body: intent })) as Decision;
   }
 
-  /** Propose an order. A limit order needs a price; a market order is priced at the engine's mark. */
+  /**
+   * Propose an order. A limit order needs a price; a market order is priced at
+   * the engine's mark. It stands 300 s unless `validForSeconds` says otherwise.
+   * Throws DeadlineTooShortError, which carries the decision, when the order
+   * was sent in one step, waits for a person, and its deadline is too short
+   * for it ever to be sent.
+   */
   async order(intent: OrderIntent): Promise<Decision> {
-    return this.propose({ orderType: "limit", reduceOnly: false, validForSeconds: 60, channel: false, ...intent });
+    const d = await this.propose({ orderType: "limit", reduceOnly: false, validForSeconds: 300, channel: false, ...intent });
+    const validFor = tooShortForApproval(d);
+    if (validFor !== undefined) throw new DeadlineTooShortError(d, Math.floor(validFor / 1000));
+    return d;
   }
 
   /** Cancel a resting order this agent placed, by the clientOrderId its decision carries. */
@@ -482,13 +543,20 @@ export class Signer {
     return (await this.#request("GET", `/connected-accounts/${encodeURIComponent(connectedAccountId)}/equity`, { query })) as EquitySeries;
   }
 
-  /** Poll a decision until it no longer waits for a person, or until timeoutMs. */
-  async wait(decisionId: string, { timeoutMs = 60_000, intervalMs = 1_000 } = {}): Promise<Decision> {
-    const deadline = Date.now() + timeoutMs;
+  /**
+   * Poll a decision until it no longer waits for a person, or until timeoutMs;
+   * returns the last read. Without timeoutMs it waits until the order's
+   * deadline (`proposal.expiresAt` of the first read), or 60 s when the
+   * decision names none.
+   */
+  async wait(decisionId: string, { timeoutMs, intervalMs = 1_000 }: { timeoutMs?: number; intervalMs?: number } = {}): Promise<Decision> {
+    const start = Date.now();
+    let deadline = timeoutMs === undefined ? undefined : start + timeoutMs;
     for (;;) {
       const d = await this.decision(decisionId);
-      if (resolved(d) || Date.now() >= deadline) return d;
-      await new Promise((r) => setTimeout(r, Math.min(intervalMs, Math.max(0, deadline - Date.now()))));
+      const end = (deadline ??= expiresAtOf(d) ?? start + WAIT_WITHOUT_DEADLINE_MS);
+      if (resolved(d) || Date.now() >= end) return d;
+      await new Promise((r) => setTimeout(r, Math.min(intervalMs, Math.max(0, end - Date.now()))));
     }
   }
 

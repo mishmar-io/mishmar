@@ -62,7 +62,14 @@ from collections.abc import Iterable
 from datetime import datetime
 from typing import Any
 
-from .client import EngineError, _when, resolved
+from .client import (
+    DeadlineTooShort,
+    EngineError,
+    _when,
+    resolved,
+    too_short_for_approval,
+    wait_until,
+)
 from .data import (
     AccountPositionSnapshot,
     AccountTransactionKind,
@@ -460,11 +467,23 @@ class Signer:
         price: str | None = None,
         reduce_only: bool = False,
         leverage: str | None = None,
-        valid_for: int = 60,
+        valid_for: int = 300,
         channel: bool = False,
     ) -> dict[str, Any]:
         """Propose an order. A limit order needs ``price``; a market order is
-        priced at the engine's mark. Sizes and prices are decimal strings."""
+        priced at the engine's mark. Sizes and prices are decimal strings.
+
+        ``valid_for`` is the order's deadline in seconds, 300 unless given:
+        long enough for a person to approve the order when a rule asks for
+        it. An order allowed at once can still go out up to the deadline
+        later if the signer is not running, so pass a shorter deadline for a
+        market order that must not go out late.
+
+        Raises ``DeadlineTooShort`` when the order was sent in one step,
+        needs approval, and has a deadline under 70 seconds: an approved
+        order is sent no sooner than that after it was proposed, so it will
+        not be sent. The error carries the decision. Nothing is proposed
+        again here: propose it again with a deadline of at least 180."""
         intent: dict[str, Any] = {
             "connectedAccountId": connected_account_id,
             "symbol": symbol,
@@ -479,7 +498,11 @@ class Signer:
             intent["price"] = price
         if leverage is not None:
             intent["leverage"] = leverage
-        return self.propose(intent)
+        decision = self.propose(intent)
+        short = too_short_for_approval(decision)
+        if short is not None:
+            raise DeadlineTooShort(decision, short)
+        return decision
 
     def cancel(
         self,
@@ -627,12 +650,16 @@ class Signer:
         )
 
     def wait(
-        self, decision_id: str, timeout: float = 60.0, interval: float = 1.0
+        self, decision_id: str, timeout: float | None = None, interval: float = 1.0
     ) -> dict[str, Any]:
-        """Poll a decision until it no longer waits for a person, or until timeout."""
-        deadline = time.monotonic() + timeout
+        """Poll a decision until it no longer waits for a person, or until
+        timeout. Without a timeout it waits until the order's deadline, after
+        which nothing is forwarded for it (60 seconds when the decision
+        carries none)."""
+        started = time.monotonic()
         while True:
             d = self.decision(decision_id)
+            deadline = wait_until(d, started, timeout)
             if resolved(d) or time.monotonic() >= deadline:
                 return d
             time.sleep(min(interval, max(0.0, deadline - time.monotonic())))

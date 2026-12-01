@@ -72,7 +72,7 @@ export interface Proposal {
   nonce?: string;
   proposedAt?: Date;
   expiresAt?: Date;
-  /** How long the agent gives the order, when expiresAt is not set. Default one minute. */
+  /** How long the agent gives the proposal, when expiresAt is not set. Default five minutes for an order, one for a cancel. */
   validForMs?: number;
   signature?: string;
 }
@@ -104,10 +104,15 @@ export function isDecimal(s: unknown): s is string {
   return typeof s === "string" && DECIMAL.test(s);
 }
 
-/** The proposal's times, defaulting to now and now plus validForMs. */
+/**
+ * The proposal's times, defaulting to now and now plus validForMs: five
+ * minutes for an order, which leaves a person time to approve it, and one
+ * for a cancel, which never waits for a person.
+ */
 export function times(p: Proposal): { proposedAt: Date; expiresAt: Date } {
   const proposedAt = p.proposedAt ?? new Date();
-  const expiresAt = p.expiresAt ?? new Date(proposedAt.getTime() + (p.validForMs ?? 60_000));
+  const validForMs = p.validForMs ?? (p.kind === "cancel" ? 60_000 : 300_000);
+  const expiresAt = p.expiresAt ?? new Date(proposedAt.getTime() + validForMs);
   return { proposedAt, expiresAt };
 }
 

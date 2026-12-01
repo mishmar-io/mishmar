@@ -20,7 +20,7 @@ try {
   const rules = ((await s.venueRules(connectedAccountId, symbol)).symbols as Record<string, unknown>[])[0];
   console.log(`${account.name} on ${account.venue}: ${symbol} step ${rules?.stepSize}, min notional ${rules?.minNotional}`);
 
-  // A held order expires at its own deadline (60 seconds by default) or after
+  // A held order expires at its own deadline (300 seconds by default) or after
   // 30 minutes, whichever is first, so give a person the ten minutes waited below.
   let d = await s.order({ connectedAccountId, symbol, side: "buy", size, price, validForSeconds: 600 });
   console.log(`decision ${d.id}: ${d.verdict}${d.reason ? ` (${d.reason})` : ""}`);

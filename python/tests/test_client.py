@@ -2,12 +2,23 @@
 
 import json
 import threading
+import time
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlsplit
 
 import pytest
 
-from mishmar import AgentKey, Client, EngineError, Proposal, verify, verify_request
+from mishmar import (
+    AgentKey,
+    Client,
+    EngineError,
+    Proposal,
+    rfc3339,
+    verify,
+    verify_request,
+)
+from mishmar.client import too_short_for_approval, wait_until
 
 KEY = AgentKey.from_seed(bytes(range(32)))
 PREFIX = "/v1"
@@ -172,6 +183,114 @@ def test_wait_polls_until_resolved(engine):
     d = client.wait("dec_1", timeout=5, interval=0.01)
     assert d["approval"]["status"] == "approved"
     assert sum(1 for r in Stub.requests if r[0] == "GET") == 2
+
+
+def _held(valid_for, at="2026-11-24T09:00:00Z"):
+    start = datetime(2026, 11, 24, 9, 0, 0, tzinfo=UTC)
+    return {
+        "id": "dec_1",
+        "verdict": "require_approval",
+        "proposal": {
+            "kind": "order",
+            "expiresAt": rfc3339(start + timedelta(seconds=valid_for)),
+        },
+        "submission": {"proposedAt": at, "venueMessage": {"venueKeyId": "vk_1"}},
+    }
+
+
+def test_too_short_for_approval_reads_the_decision_alone():
+    # Under seventy seconds, sent in one step, waiting for a person.
+    assert too_short_for_approval(_held(60)) == 60
+    assert too_short_for_approval(_held(1)) == 1
+    assert too_short_for_approval(_held(69)) == 69
+    assert too_short_for_approval(_held(69.9)) == 69
+    # Times as the engine writes them, with a fraction of nine digits: whole
+    # seconds, rounded down.
+    assert too_short_for_approval(_held(60, at="2026-11-24T09:00:00.500000001Z")) == 59
+    assert too_short_for_approval(_held(70, at="2026-11-24T09:00:00.500000001Z")) == 69
+    # Seventy or more leaves room for an approval.
+    for valid_for in (70, 120, 179, 180, 300, 86400):
+        assert too_short_for_approval(_held(valid_for)) is None
+    # Every other decision is left alone, and so is one that lacks a field.
+    changes = {
+        "allowed": lambda d: d.update(verdict="allow"),
+        "blocked": lambda d: d.update(verdict="block"),
+        "a cancel": lambda d: d["proposal"].update(kind="cancel"),
+        "through the channel": lambda d: d["submission"].pop("venueMessage"),
+        "an empty one-step message": lambda d: d["submission"].update(
+            venueMessage=None
+        ),
+        "no submission": lambda d: d.pop("submission"),
+        "no proposal": lambda d: d.pop("proposal"),
+        "no proposal time": lambda d: d["submission"].pop("proposedAt"),
+        "no deadline": lambda d: d["proposal"].pop("expiresAt"),
+        "a deadline that is not a time": lambda d: d["proposal"].update(
+            expiresAt="soon"
+        ),
+        "a deadline with no offset": lambda d: d["proposal"].update(
+            expiresAt="2026-11-24T09:01:00"
+        ),
+        "a deadline that is a number": lambda d: d["proposal"].update(expiresAt=60),
+        "a deadline before the proposal": lambda d: d["proposal"].update(
+            expiresAt="2026-11-24T08:59:59Z"
+        ),
+    }
+    for name, change in changes.items():
+        d = _held(60)
+        change(d)
+        assert too_short_for_approval(d) is None, name
+    for not_a_decision in (None, [], "dec_1", 7):
+        assert too_short_for_approval(not_a_decision) is None
+
+
+def _waiting(expires_in):
+    return {
+        "id": "dec_1",
+        "verdict": "require_approval",
+        "proposal": {
+            "kind": "order",
+            "expiresAt": rfc3339(datetime.now(UTC) + timedelta(seconds=expires_in)),
+        },
+    }
+
+
+def test_wait_without_a_timeout_ends_at_the_orders_deadline(engine):
+    # Still waiting for a person, and the deadline is 0.6 s away: polled
+    # until then.
+    Stub.decisions = [_waiting(0.6)]
+    client = Client(engine, KEY, "key_a")
+    before = sum(1 for r in Stub.requests if r[0] == "GET")
+    started = time.monotonic()
+    d = client.wait("dec_1", interval=0.05)
+    took = time.monotonic() - started
+    reads = sum(1 for r in Stub.requests if r[0] == "GET") - before
+    assert d["verdict"] == "require_approval"
+    assert 0.5 <= took < 5 and reads >= 5
+
+
+def test_wait_with_a_timeout_uses_it_whatever_the_deadline(engine):
+    Stub.decisions = [_waiting(3600)]
+    client = Client(engine, KEY, "key_a")
+    started = time.monotonic()
+    d = client.wait("dec_1", timeout=0.3, interval=0.05)
+    assert 0.25 <= time.monotonic() - started < 3
+    assert d["verdict"] == "require_approval"
+    # And a deadline that has passed ends a wait with no timeout at once.
+    Stub.decisions = [_waiting(-5)]
+    started = time.monotonic()
+    client.wait("dec_1", interval=0.05)
+    assert time.monotonic() - started < 1
+
+
+def test_when_a_wait_ends():
+    # With a timeout: after it. Without one: at the decision's deadline, or
+    # after sixty seconds when the decision carries none it can read.
+    assert wait_until(_waiting(3600), 100.0, 7.5) == 107.5
+    assert wait_until({"id": "dec_1"}, 100.0, None) == 160.0
+    assert wait_until({"proposal": {"expiresAt": "soon"}}, 100.0, None) == 160.0
+    assert wait_until({"proposal": None}, 100.0, None) == 160.0
+    left = wait_until(_waiting(300), 100.0, None) - time.monotonic()
+    assert 299 <= left <= 300.5
 
 
 def test_another_key_is_refused(engine):

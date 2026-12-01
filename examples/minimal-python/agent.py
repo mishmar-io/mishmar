@@ -49,7 +49,7 @@ def main() -> None:
             f"{account['name']} on {account['venue']}: {args.symbol} step {rules.get('stepSize')},"
             f" min notional {rules.get('minNotional')}"
         )
-        # A held order expires at its own deadline (60 seconds by default) or after
+        # A held order expires at its own deadline (300 seconds by default) or after
         # 30 minutes, whichever is first, so give a person the ten minutes waited below.
         d = s.order(
             args.connected_account,

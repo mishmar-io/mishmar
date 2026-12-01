@@ -7,13 +7,28 @@ const KEY = AgentKey.fromSeed(Uint8Array.from({ length: 32 }, (_, i) => i));
 
 const good = (): Proposal => ({ connectedAccountId: "rt_1", symbol: "BTC", side: "buy", size: "0.5", price: "98000.5", keyId: "key_a" });
 
-test("sign fills the nonce and the times and the body carries the signature", () => {
+test("sign fills the nonce and the times, five minutes apart, and the body carries the signature", () => {
   const p = sign(good(), KEY);
   assert.ok(p.nonce && p.proposedAt && p.expiresAt);
-  assert.equal(p.expiresAt!.getTime() - p.proposedAt!.getTime(), 60_000);
+  assert.equal(p.expiresAt!.getTime() - p.proposedAt!.getTime(), 300_000);
   const body = toWire(p);
   assert.equal(body.signature, p.signature);
   assert.ok(body.proposedAt.endsWith("Z") && "price" in body && !("leverage" in body));
+});
+
+test("unchanged: a deadline the caller gives is used as given, shorter or longer", () => {
+  for (const validForMs of [45_000, 60_000, 900_000]) {
+    const p = sign({ ...good(), validForMs }, KEY);
+    assert.equal(p.expiresAt!.getTime() - p.proposedAt!.getTime(), validForMs);
+  }
+});
+
+test("a cancel that names no deadline gets one minute, and one it names is used as given", () => {
+  const cancel = (): Proposal => ({ connectedAccountId: "rt_1", symbol: "BTC", kind: "cancel", targetClientOrderId: "msh-1-abc", keyId: "key_a" });
+  const c = sign(cancel(), KEY);
+  assert.equal(c.expiresAt!.getTime() - c.proposedAt!.getTime(), 60_000);
+  const long = sign({ ...cancel(), validForMs: 300_000 }, KEY);
+  assert.equal(long.expiresAt!.getTime() - long.proposedAt!.getTime(), 300_000);
 });
 
 test("rfc3339", () => {

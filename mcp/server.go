@@ -919,7 +919,7 @@ func (s *Server) validForDesc() string {
 	if s.app {
 		return AppValidForDesc
 	}
-	return "How long the proposal stands, at most 86400; default 60. An order parked for a person past it expires."
+	return "How long the proposal stands, at most 86400; default 300. An order parked for a person past it expires."
 }
 
 // The account reads' descriptions, which the hosted MCP server's tools carry

@@ -63,8 +63,9 @@ type ProposeRequest struct {
 	ReduceOnly *bool   `json:"reduceOnly,omitempty"`
 	// TargetClientOrderID is the resting order a cancel pulls (msh-…).
 	TargetClientOrderID *string `json:"targetClientOrderId,omitempty"`
-	// ValidForSeconds is the agent's deadline for the proposal: 60 by
-	// default, at most 86400.
+	// ValidForSeconds is the agent's deadline for the proposal, at most
+	// 86400. Without it an order gets 300 (DefaultOrderDeadline) and a
+	// cancel 60 (DefaultCancelDeadline).
 	ValidForSeconds int `json:"validForSeconds,omitempty"`
 	// Channel leaves the venue request to the engine and this signer's
 	// poller even where one-shot is possible.
@@ -88,7 +89,12 @@ func (s *Signer) Submit(ctx context.Context, r ProposeRequest) (api.Decision, er
 
 // proposalOf is the proposal for an intent, checked before it is signed.
 func (s *Signer) proposalOf(r ProposeRequest) (api.ProposalSubmit, error) {
-	validFor := time.Minute
+	// The default is for a request that names no deadline, and it depends
+	// on the kind alone. A deadline the request names is used as it is.
+	validFor := DefaultOrderDeadline
+	if strings.ToLower(strings.TrimSpace(r.Kind)) == "cancel" {
+		validFor = DefaultCancelDeadline
+	}
 	if r.ValidForSeconds != 0 {
 		validFor = time.Duration(r.ValidForSeconds) * time.Second
 	}
