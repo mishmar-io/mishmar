@@ -3,7 +3,7 @@ title: Add an agent on Hyperliquid
 description: Add an agent that trades on a Hyperliquid account you connected. Give it its Mishmar API key, start it with that one key, and approve the API wallet its signer generates at Hyperliquid's own API page. Four steps in one dialog, one command on the agent's machine, nothing signed in the console.
 sidebar:
   order: 2
-lastUpdated: 2026-11-22
+lastUpdated: 2026-12-02
 ---
 
 When you are done, the agent has two keys:
@@ -168,9 +168,11 @@ For an LLM agent, `mishmar mcp` serves the same actions as MCP tools. The [repos
 - **The approval does not show up.** Check the address you pasted is the one the dialog showed, and that you approved on the account's network (testnet or mainnet). Mishmar looks once a minute; open the agent's **Keys** tab, click **⋯** on the key's row and choose **Verify** to look now.
 - **You clicked Generate at Hyperliquid.** That made another wallet, which Mishmar does not hold half of. Remove it there and paste the dialog's address instead.
 - **The signer logs `engine refused (426 signer_too_old): This signer is too old for this engine. Upgrade to v0.6.0.`**, or `mishmar propose` prints it when it signs the order itself (`--config`): the mishmar CLI on the agent's machine is older than Mishmar accepts. Update it as [Update an existing install](/start/install-the-cli/#update-an-existing-install) describes, then start the signer again.
+- **The signer stops with `signer: stopped. … has refused this key for five minutes (Unknown key).`** Mishmar no longer knows the agent's key: the agent or its key was most likely removed in the console. The signer says so once, at the first refusal, and stops after five minutes of nothing else. Add the agent again or issue a new key, then start the signer with it.
+- **The signer stops with `signer: stopped. … refused this key (Key revoked).`**, or `(Key expired)`: the key was revoked in the console, or its time ran out. Issue a new key in the console, then start the signer with it.
 - **`Agent …'s key on connected account … has expired; give the agent a new key`**: see [When the key expires](#when-the-key-expires).
-- **`The Mishmar account's plan holds 1 agent; delete one or move to a larger plan`**, or the same for a connection. The free plan holds one agent and one connection, read and trade agents together, and **Add agent** is greyed out with the reason beside it. Delete one, or move to a larger plan.
-- **An order comes back `rate_limited`: `The Mishmar account's request budget for hyperliquid is spent for now; send it again in … s`.** Each plan has a share of what Hyperliquid lets one address send. The SDKs and `mishmar signer run` send the order again after the wait. Closing positions and cancels always go.
+- **`The Mishmar account's plan holds 1 agent; delete one or move to a larger plan`**, or the same for a connection. The free plan holds one agent and one connection, read and trade agents together, and **Add agent** is greyed out with the reason beside it. Delete one, or move to a larger plan: [mishmar.io/pricing](https://mishmar.io/pricing).
+- **An order comes back `rate_limited`: `The Mishmar account's request budget for hyperliquid is spent for now; send it again in … s`.** Each plan has a share of what Hyperliquid lets one address send. The SDKs and `mishmar signer run` send the order again after the wait. Exits and cancels are counted apart from new orders: your account's agents may send Hyperliquid as many exits and cancels a minute as the share holds. The next one comes back `rate_limited` too, with `The Mishmar account's agents have reached their limit on exits and cancels to hyperliquid for now; send it again in … s. Stop in the console still works`, and is sent again after the wait the same way. What you do yourself in the console, Stop included, is never counted against it or refused by it.
 - **The account's page says New orders are blocked: Mishmar has lost the venue's stream of this account's fills and orders.** While Mishmar can't see the account's fills and orders, it blocks new risk. Closing positions still works. Trading starts again by itself once the stream is back; if it hasn't within a few minutes, tell us.
 
 ## When the key expires
