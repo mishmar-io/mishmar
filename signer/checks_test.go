@@ -85,9 +85,15 @@ func binanceOrder(p api.ProposalSubmit, clientOrderID string, override map[strin
 		"symbol": {strings.ToUpper(p.Symbol)}, "side": {strings.ToUpper(string(p.Side))}, "quantity": {p.Size},
 		"newOrderRespType": {"RESULT"}, "newClientOrderId": {clientOrderID}, "timestamp": {strconv.FormatInt(p.ProposedAt.UnixMilli(), 10)}, "recvWindow": {"5000"},
 	}
-	if p.OrderType == api.ProposalSubmitOrderTypeMarket {
+	switch reduceOnly := p.ReduceOnly != nil && *p.ReduceOnly; {
+	case p.OrderType == api.ProposalSubmitOrderTypeMarket && reduceOnly:
 		v.Set("type", "MARKET")
-	} else {
+	case p.OrderType == api.ProposalSubmitOrderTypeMarket:
+		// Not an exit: the engine's LIMIT with IOC at its bound.
+		v.Set("type", "LIMIT")
+		v.Set("price", "60600.5")
+		v.Set("timeInForce", "IOC")
+	default:
 		v.Set("type", "LIMIT")
 		v.Set("price", *p.Price)
 		v.Set("timeInForce", "GTC")
@@ -157,6 +163,7 @@ func TestPolicyCheck(t *testing.T) {
 	f := newFixture(t)
 	limit := f.proposal(t, f.key, nil)
 	mkt := f.proposal(t, f.key, market)
+	mktExit := f.proposal(t, f.key, func(p *api.ProposalSubmit) { market(p); p.ReduceOnly = proposal.Bool(true) })
 	sell := f.proposal(t, f.key, func(p *api.ProposalSubmit) { p.Side = api.SideSell })
 	reduce := f.proposal(t, f.key, func(p *api.ProposalSubmit) { p.ReduceOnly = proposal.Bool(true) })
 	pull := f.proposal(t, f.key, func(p *api.ProposalSubmit) {
@@ -170,6 +177,7 @@ func TestPolicyCheck(t *testing.T) {
 		want string // refusal code; "" for accepted
 	}{
 		{"market order accepted", orderRequest(mkt, binanceOrder(mkt, cid, nil)), ""},
+		{"market order with no bound that is not reduce-only", orderRequest(mkt, binanceOrder(mkt, cid, map[string]string{"type": "MARKET"}, "price", "timeInForce")), RefuseMessage},
 		{"limit order accepted", orderRequest(limit, binanceOrder(limit, cid, nil)), ""},
 		{"floored quantity and a tick below accepted", orderRequest(limit, binanceOrder(limit, cid, map[string]string{"quantity": "0.499", "price": "59999.9"})), ""},
 		{"buy exactly 1 percent below accepted", orderRequest(limit, binanceOrder(limit, cid, map[string]string{"price": "59400"})), ""},
@@ -196,8 +204,10 @@ func TestPolicyCheck(t *testing.T) {
 		{"sell price below the proposal", orderRequest(sell, binanceOrder(sell, cid, map[string]string{"price": "59999.9"})), RefuseMessage},
 		{"buy price more than 1 percent below", orderRequest(limit, binanceOrder(limit, cid, map[string]string{"price": "59399.99"})), RefuseMessage},
 		{"limit without a price", orderRequest(limit, binanceOrder(limit, cid, nil, "price")), RefuseMessage},
-		{"market with a price", orderRequest(mkt, binanceOrder(mkt, cid, map[string]string{"price": "60000"})), RefuseMessage},
-		{"market sent as limit", orderRequest(mkt, binanceOrder(mkt, cid, map[string]string{"type": "LIMIT"})), RefuseMessage},
+		{"market exit accepted", orderRequest(mktExit, binanceOrder(mktExit, cid, nil)), ""},
+		{"market exit that does not say reduceOnly", orderRequest(mktExit, binanceOrder(mktExit, cid, nil, "reduceOnly")), RefuseMessage},
+		{"market with a price", orderRequest(mktExit, binanceOrder(mktExit, cid, map[string]string{"price": "60000"})), RefuseMessage},
+		{"market sent as a resting limit", orderRequest(mkt, binanceOrder(mkt, cid, map[string]string{"timeInForce": "GTC"})), RefuseMessage},
 		{"reduceOnly added", orderRequest(limit, binanceOrder(limit, cid, map[string]string{"reduceOnly": "true"})), RefuseMessage},
 		{"reduceOnly dropped", orderRequest(reduce, binanceOrder(reduce, cid, nil, "reduceOnly")), RefuseMessage},
 		{"unexpected parameter", orderRequest(limit, binanceOrder(limit, cid, map[string]string{"closePosition": "true"})), RefuseMessage},
