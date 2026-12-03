@@ -204,12 +204,14 @@ func DecodeOrder(message []byte) (Order, error) {
 // proposed size (it is floored to the step, never rounded up); reduceOnly is
 // the proposal's. A limit proposal is a LIMIT order with GTC at a price
 // within 1 % of the proposed price and on its passive side (at most for a
-// buy, at least for a sell). A market proposal is either a MARKET order
-// with no price and no timeInForce
-// (an exit, or an older engine), or a LIMIT order with IOC at the bound the
-// engine read off the venue's book: a positive decimal the signer does not
-// know and does not check, as on Hyperliquid. Either can only fill at a price
-// a market order would have accepted, and the IOC never rests.
+// buy, at least for a sell). A market proposal that is reduce-only (an exit)
+// may be a MARKET order with no price and no timeInForce, and the order
+// itself must say reduceOnly. Any market proposal may be a LIMIT order with
+// IOC at the bound the engine read off the venue's book: a positive decimal
+// the signer does not know and does not check, as on Hyperliquid. A MARKET
+// order for a proposal that is not reduce-only is refused: it has no bound,
+// and the engine sends such an order as the LIMIT with IOC. The IOC never
+// rests.
 func CheckOrder(o Order, in Intent, venueSymbol, clientOrderID string) error {
 	if o.ClientOrderID != clientOrderID {
 		return mismatch("newClientOrderId %q is not the expected %q", o.ClientOrderID, clientOrderID)
@@ -224,6 +226,9 @@ func CheckOrder(o Order, in Intent, venueSymbol, clientOrderID string) error {
 	case "market":
 		switch {
 		case o.Type == "MARKET" && o.TimeInForce == "":
+			if !in.ReduceOnly || !o.ReduceOnly {
+				return mismatch("a MARKET order is for a reduce-only proposal and says reduceOnly; any other market order is a LIMIT with IOC at the engine's bound")
+			}
 		case o.Type == "MARKET":
 			return mismatch("a market order carries no timeInForce, not %q", o.TimeInForce)
 		case o.Type == "LIMIT" && o.TimeInForce == "IOC":

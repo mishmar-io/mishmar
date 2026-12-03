@@ -112,8 +112,8 @@ key and, for each request, refuses unless, in this order:
   `symbol` is the request's and is the proposal's exactly, upper-cased;
   `side` is the proposal's; `type` is `LIMIT` with `GTC` for a limit
   proposal, and for a
-  market proposal either `MARKET` (an exit, or an older engine) or `LIMIT`
-  with `IOC` at the engine's bound; `quantity` is a decimal with
+  market proposal `LIMIT` with `IOC` at the engine's bound, or, only when
+  the proposal is reduce-only (an exit), `MARKET`; `quantity` is a decimal with
   `0 < quantity <= size` (the engine floors to the lot step, never more); a
   limit `price` is within 1 % of the proposal's price and on its passive
   side (at most the price for a buy, at least for a sell), a `MARKET` order

@@ -158,43 +158,59 @@ func TestCheckOrderSymbolIsTheProposalsExactly(t *testing.T) {
 	}
 }
 
-// TestCheckOrderMarketProposal: a market proposal goes out either as a true
-// MARKET order (an exit, or an older engine) or as the engine's LIMIT IOC at
-// its bound, whose price the signer does not judge; anything else is refused.
+// TestCheckOrderMarketProposal: a market proposal goes out as the engine's
+// LIMIT IOC at its bound, whose price the signer does not judge, or, when it
+// is reduce-only and the order says so, as a true MARKET order; anything
+// else is refused.
 func TestCheckOrderMarketProposal(t *testing.T) {
 	in := Intent{Symbol: "BTCUSDT", Side: "buy", OrderType: "market", Size: "0.5"}
+	exit := in
+	exit.ReduceOnly = true
 	const ioc = "newClientOrderId=msh-a-abcdef&newOrderRespType=RESULT&price=60600.5&quantity=0.500&recvWindow=10000&side=BUY&symbol=BTCUSDT&timeInForce=IOC&timestamp=1793178000000&type=LIMIT"
 	const market = "newClientOrderId=msh-a-abcdef&newOrderRespType=RESULT&quantity=0.500&recvWindow=10000&side=BUY&symbol=BTCUSDT&timestamp=1793178000000&type=MARKET"
-	for _, c := range []struct{ name, msg string }{
-		{"a market order", market},
-		{"an IOC limit at the engine's bound", ioc},
-		{"an IOC limit at a bound far from anything", strings.Replace(ioc, "price=60600.5", "price=1", 1)},
+	reduceOnly := func(msg string) string {
+		return strings.Replace(msg, "recvWindow=10000", "recvWindow=10000&reduceOnly=true", 1)
+	}
+	for _, c := range []struct {
+		name, msg string
+		in        Intent
+	}{
+		{"an exit as a market order", reduceOnly(market), exit},
+		{"an exit as an IOC limit", reduceOnly(ioc), exit},
+		{"an IOC limit at the engine's bound", ioc, in},
+		{"an IOC limit at a bound far from anything", strings.Replace(ioc, "price=60600.5", "price=1", 1), in},
 	} {
 		o, err := DecodeOrder([]byte(c.msg))
 		if err != nil {
 			t.Fatalf("%s: decode: %v", c.name, err)
 		}
-		if err := CheckOrder(o, in, "BTCUSDT", "msh-a-abcdef"); err != nil {
+		if err := CheckOrder(o, c.in, "BTCUSDT", "msh-a-abcdef"); err != nil {
 			t.Errorf("%s: %v", c.name, err)
 		}
 		if err := CheckRules(o, btc); err != nil {
 			t.Errorf("%s: rules: %v", c.name, err)
 		}
 	}
-	for _, c := range []struct{ name, msg string }{
-		{"a resting limit", strings.Replace(ioc, "timeInForce=IOC", "timeInForce=GTC", 1)},
-		{"a fill-or-kill limit", strings.Replace(ioc, "timeInForce=IOC", "timeInForce=FOK", 1)},
-		{"a limit without a price", strings.Replace(ioc, "price=60600.5&", "", 1)},
-		{"a limit at a zero bound", strings.Replace(ioc, "price=60600.5", "price=0", 1)},
-		{"a market order with a price", strings.Replace(market, "quantity=0.500", "price=60600.5&quantity=0.500", 1)},
-		{"a market order with a timeInForce", strings.Replace(market, "symbol=BTCUSDT", "symbol=BTCUSDT&timeInForce=IOC", 1)},
-		{"a stop", strings.Replace(ioc, "type=LIMIT", "type=STOP", 1)},
+	for _, c := range []struct {
+		name, msg string
+		in        Intent
+	}{
+		{"a market order for a proposal that is not reduce-only", market, in},
+		{"a market order that says reduceOnly for a proposal that does not", reduceOnly(market), in},
+		{"a market order that does not say reduceOnly for a proposal that does", market, exit},
+		{"a resting limit", strings.Replace(ioc, "timeInForce=IOC", "timeInForce=GTC", 1), in},
+		{"a fill-or-kill limit", strings.Replace(ioc, "timeInForce=IOC", "timeInForce=FOK", 1), in},
+		{"a limit without a price", strings.Replace(ioc, "price=60600.5&", "", 1), in},
+		{"a limit at a zero bound", strings.Replace(ioc, "price=60600.5", "price=0", 1), in},
+		{"a market order with a price", strings.Replace(reduceOnly(market), "quantity=0.500", "price=60600.5&quantity=0.500", 1), exit},
+		{"a market order with a timeInForce", strings.Replace(reduceOnly(market), "symbol=BTCUSDT", "symbol=BTCUSDT&timeInForce=IOC", 1), exit},
+		{"a stop", strings.Replace(ioc, "type=LIMIT", "type=STOP", 1), in},
 	} {
 		o, err := DecodeOrder([]byte(c.msg))
 		if err != nil {
 			t.Fatalf("%s: decode: %v", c.name, err)
 		}
-		if err := CheckOrder(o, in, "BTCUSDT", "msh-a-abcdef"); !IsMismatch(err) {
+		if err := CheckOrder(o, c.in, "BTCUSDT", "msh-a-abcdef"); !IsMismatch(err) {
 			t.Errorf("%s: %v, want a mismatch", c.name, err)
 		}
 	}
