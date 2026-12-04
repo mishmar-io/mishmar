@@ -3,7 +3,7 @@ title: How a trading key is split
 description: Why every trading key in Mishmar is split in two between the agent's signer and Mishmar, how the halves are made and sign an order together, what each side checks before it signs, and what happens if either side is lost or stolen.
 sidebar:
   order: 1
-lastUpdated: 2026-11-14
+lastUpdated: 2026-12-04
 ---
 
 Every trade agent trades with its own **trading key** on each account it trades on: on Hyperliquid an API wallet, on Binance an Ed25519 API key. The venue sees an ordinary key and checks ordinary signatures. But the private key behind it never exists in one place. It is split in two: one half lives with the agent's signer, on the machine your agent runs on, and the other with Mishmar's signer. The venue accepts a signature only if both halves made it.
@@ -88,7 +88,7 @@ It answers each request once, and when Mishmar asks it for an order, it signs on
 
 ## What a trading key can't do
 
-A trading key places and cancels orders. On Hyperliquid, an API wallet cannot withdraw: only your master wallet can, and Mishmar never has its key. Hyperliquid's [API page](https://app.hyperliquid.xyz/API) says: "API wallets (also known as agent wallets) can perform actions on behalf of an account without having withdrawal permissions." On Binance, a key can do what you allow when you register it: allow trading and leave withdrawals off. Mishmar does not check that setting for you yet.
+A trading key places and cancels orders. On Hyperliquid, an API wallet cannot withdraw: only your master wallet can, and Mishmar never has its key. Hyperliquid's [API page](https://app.hyperliquid.xyz/API) says: "API wallets (also known as agent wallets) can perform actions on behalf of an account without having withdrawal permissions." On Binance, a key can do what you allow when you register it: allow futures trading and nothing else. Mishmar asks Binance what the key may do when you verify it, and does not take a key that can also trade spot or margin, withdraw or transfer. A key that was verified before this check existed is asked the next time it is verified.
 
 ## If something goes wrong
 
