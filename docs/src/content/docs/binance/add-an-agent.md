@@ -3,7 +3,7 @@ title: Add an agent on Binance
 description: Add an agent that trades on a Binance account you connected. Give it its Mishmar API key, start it with that one key, and register the Ed25519 trading key its signer generates at Binance. Four steps in one dialog, one command on the agent's machine.
 sidebar:
   order: 2
-lastUpdated: 2026-11-22
+lastUpdated: 2026-12-04
 ---
 
 When you are done, the agent has two keys:
@@ -74,7 +74,7 @@ The Python and TypeScript SDKs start the signer for you as a child process, with
 
 The dialog lists what to do at Binance, each step with the field it fills in right under it. Both keys you make there are used from Mishmar's address only, which the dialog shows: on binance.com restrict each of them to it (**Restrict access to trusted IPs only**); on demo trading the restriction is optional. At Binance ([binance.com](https://www.binance.com), or [demo.binance.com](https://demo.binance.com) for the testnet), signed in to the account (or subaccount) the agent trades:
 
-1. **The trading key**: create an API key, **Self-generated**, and paste the dialog's public key, all of it, from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----`. Turn on **Enable Futures**. Leave withdrawals off; Mishmar does not check that setting yet, so check it yourself.
+1. **The trading key**: create an API key, **Self-generated**, and paste the dialog's public key, all of it, from `-----BEGIN PUBLIC KEY-----` to `-----END PUBLIC KEY-----`. Turn on **Enable Futures** and nothing else beside **Enable Reading**. When you verify the key, Mishmar asks Binance what the key may do, and does not take a key that can also trade spot or margin, withdraw or transfer.
 2. Binance shows one **API key** for the new key and no secret key: a self-generated key has no secret at Binance, because its private key is the split one. That string of letters and digits is the key id Mishmar needs. Paste it into **Key id issued by Binance**.
 
 ![Step 3 of 4, Register the key at Binance, on the testnet console: on demo.binance.com, create a self-generated API key with the public key shown in full, from BEGIN to END, and Enable Futures on; then paste the API key Binance shows into Key id issued by Binance; then Save and verify](/screens/binance/add-an-agent/register-key.png)
@@ -166,6 +166,8 @@ For an LLM agent, `mishmar mcp` serves the same actions as MCP tools. The [repos
 - **`The agent's signer is not connected; start it and verify again`**: the agent was not running when you clicked **Save and verify**. Everything you typed was saved; start the agent, then click it again, or on the agent's **Keys** tab click **⋯** on the key's row and choose **Verify**.
 - **Read-only key accepted by venue fails, with `Refused by Binance: …`**: Binance did not accept the read-only key. Check that you made it on the Binance that matches your console (binance.com for app.mishmar.io, demo.binance.com for the testnet: a key from one does not work on the other), copied the key and its secret whole, and, on binance.com, restricted it to the address Mishmar shows. While connecting, **Use another key** takes another one.
 - **The key's check says `Refused by Binance: …`**: check at Binance that the key is the self-generated one with this public key, on the same account as the read-only key, and, on binance.com, that its IP restriction includes the address Mishmar shows. If the key id was pasted wrong, on the **Keys** tab click **⋯** on the row, choose **Change key id**, paste the right one and click **Save and verify**: it can be changed until the key is active.
+- **The key's check says `This key can do more than trade futures: …`**: the key has a permission besides reading and futures, named in the message. At Binance, edit the key, untick what the message names, keep **Enable Reading** and **Enable Futures**, then verify again.
+- **The key's check says `Binance would not say what this key may do: …`**: on binance.com, Mishmar has to ask Binance what the key may do, and Binance refused. Check the key as above, then verify again.
 - **The check says `Accepted by Binance, co-signed by the agent's signer; the account cannot trade`**: the key works but Binance says it can't trade. Give it permission to trade futures at Binance, then verify again.
 - **Position mode is one-way fails, with `Hedge mode: switch the account to one-way position mode`**: do that at Binance, then click **Save and verify** again, or on the agent's **Keys** tab click **⋯** on the key's row and choose **Verify**.
 - **Account has margin fails, with `$0 available; Binance shows no USDⓈ-M Futures account behind this API key`**: the Binance account has never opened its USDⓈ-M Futures account. Open it at Binance (Derivatives, USDⓈ-M Futures, agree to the terms), transfer a USD stablecoin from the Spot account into it, then verify the key again.
