@@ -74,6 +74,8 @@ venues/      per-venue request building and decoding, shared by the signer and t
              CheckRules, CheckFresh, BuildCancel, DecodeCancel, CheckRead, the client order id shape)
 signer/      the agent's signer as a library: config.go (the 0600 file, validation, AddVenueKey; a replacement
              sits beside the key it replaces, PruneVenueKeys drops what the engine reports revoked or expired),
+             configfile.go (FileWarning: the line signer run, mcp, propose --config and the daemon print once at
+             start when the config is open to other users or another user's; a warning, never a refusal),
              setup.go (Setup: the config from the agent's API key alone, MISHMAR_API_KEY, the engine from the
              key's environment via HostedAPI or MISHMAR_ENGINE, the agent from GET /agent/me),
              sync.go (SyncKeys, run by Run every KeySyncInterval when ConfigPath is set: generates the keys

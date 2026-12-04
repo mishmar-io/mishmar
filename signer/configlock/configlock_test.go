@@ -109,3 +109,88 @@ func TestHelperHoldsTheLock(t *testing.T) {
 	time.Sleep(time.Minute)
 	os.Exit(0)
 }
+
+// symlinkLock puts a symlink at config's lock path pointing at a file of its
+// own that holds "keep", and returns the config and the target.
+func symlinkLock(t *testing.T) (config, target string) {
+	t.Helper()
+	dir := t.TempDir()
+	config = filepath.Join(dir, "agent.json")
+	target = filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.WriteFile(target, []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, Path(config)); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	return config, target
+}
+
+func wantNotRegular(t *testing.T, err error, config string) {
+	t.Helper()
+	if !errors.Is(err, ErrNotRegular) {
+		t.Fatalf("err %v, want ErrNotRegular", err)
+	}
+	want := "signer: the lock file " + Path(config) + " is not a regular file (a symlink or something else is in its place): remove it and start the signer again"
+	if err.Error() != want {
+		t.Fatalf("message %q, want %q", err, want)
+	}
+}
+
+func wantUntouched(t *testing.T, target string) {
+	t.Helper()
+	if got, err := os.ReadFile(target); err != nil || string(got) != "keep" {
+		t.Fatalf("the symlink's target now holds %q (%v), want \"keep\"", got, err)
+	}
+}
+
+func TestAcquireRefusesASymlinkAndLeavesItsTarget(t *testing.T) {
+	config, target := symlinkLock(t)
+	l, err := Acquire(config)
+	if err == nil {
+		l.Close()
+	}
+	wantNotRegular(t, err, config)
+	wantUntouched(t, target)
+	if fi, err := os.Lstat(Path(config)); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("the symlink is gone or replaced: %v %v", fi, err)
+	}
+}
+
+func TestAcquireRefusesASymlinkToNothingAndCreatesNothing(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "agent.json")
+	target := filepath.Join(t.TempDir(), "not-there")
+	if err := os.Symlink(target, Path(config)); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	l, err := Acquire(config)
+	if err == nil {
+		l.Close()
+	}
+	wantNotRegular(t, err, config)
+	if _, err := os.Lstat(target); !os.IsNotExist(err) {
+		t.Fatalf("Acquire created the symlink's target: %v", err)
+	}
+}
+
+func TestAcquireRefusesADirectory(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "agent.json")
+	if err := os.Mkdir(Path(config), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := Acquire(config)
+	if err == nil {
+		l.Close()
+	}
+	wantNotRegular(t, err, config)
+}
+
+func TestHolderRefusesASymlinkAndLeavesItsTarget(t *testing.T) {
+	config, target := symlinkLock(t)
+	pid, held, err := Holder(config)
+	if held || pid != 0 {
+		t.Fatalf("Holder = %d %v through a symlink", pid, held)
+	}
+	wantNotRegular(t, err, config)
+	wantUntouched(t, target)
+}

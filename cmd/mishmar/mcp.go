@@ -100,6 +100,9 @@ yet. get_trading_status says where things stand.`,
 			if err != nil {
 				return err
 			}
+			if w := signer.FileWarning(path); w != "" {
+				log.Warn(w)
+			}
 			s, err := signer.New(cfg, nil, log)
 			if err != nil {
 				return err
