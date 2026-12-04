@@ -99,6 +99,9 @@ func propose(ctx context.Context, o proposeOptions, out io.Writer) error {
 		if cfg, err = signer.Load(o.config); err != nil {
 			return err
 		}
+		if w := signer.FileWarning(o.config); w != "" {
+			fmt.Fprintln(os.Stderr, w) // stdout carries the decision
+		}
 		secret = cfg.Secret
 		if keyID == "" {
 			keyID = cfg.KeyID

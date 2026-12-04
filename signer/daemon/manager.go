@@ -100,6 +100,7 @@ type app struct {
 	record  *Record
 	ended   string
 	endedAt time.Time
+	warned  bool // signer.FileWarning was logged for the config, once per process
 }
 
 // running is an app's signer.
@@ -222,6 +223,10 @@ func (a *app) startLocked() {
 	if err != nil {
 		a.runErr = err.Error()
 		return
+	}
+	if w := signer.FileWarning(path); w != "" && !a.warned {
+		a.warned = true
+		a.m.Logger.Warn(w, "app", a.slug)
 	}
 	lock, err := configlock.Acquire(path)
 	if err != nil {

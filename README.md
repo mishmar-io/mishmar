@@ -203,7 +203,8 @@ with mode 0600:
 
 `share` is the agent's share as key generation left it (or as `mishmar
 keygen` wrote it). The file holds the identity secret and the agent's shares
-only; an engine share in it is refused on load.
+only; an engine share in it is refused on load. The signer warns at start when
+the file can be read or written by other users or belongs to another user.
 
 The secret is the agent's API key, and since contract 0.19.0 it names its
 engine and key id: `msk_<environment>_<account suffix>_<key random part>_<seed>`.

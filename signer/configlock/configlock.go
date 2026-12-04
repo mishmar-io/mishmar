@@ -11,6 +11,7 @@ package configlock
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -35,16 +36,35 @@ func (e *LockedError) Error() string {
 	return who + ": stop it, or attach to it (Signer.connect in the SDKs) instead of starting a second"
 }
 
+// ErrNotRegular is what the error says when the lock's path holds something
+// other than a regular file: a symlink, a directory, a device. Nothing is
+// written to it then.
+var ErrNotRegular = errors.New("configlock: the lock is not a regular file")
+
+// notRegularError names the lock's path and the fix; it wraps ErrNotRegular.
+type notRegularError struct{ path string }
+
+func (e *notRegularError) Error() string {
+	return "signer: the lock file " + e.path + " is not a regular file (a symlink or something else is in its place): remove it and start the signer again"
+}
+
+func (e *notRegularError) Unwrap() error { return ErrNotRegular }
+
 // Lock is a held lock. Close releases it.
 type Lock struct {
 	f *os.File
 }
 
 // Acquire takes the lock for config, or returns a *LockedError when another
-// process holds it. The lock file is created with mode 0600 if missing.
+// process holds it. The lock file is created with mode 0600 if missing; it
+// is never opened through a symlink, and a path that holds anything but a
+// regular file is refused with ErrNotRegular before anything is written.
 func Acquire(config string) (*Lock, error) {
-	f, err := os.OpenFile(Path(config), os.O_RDWR|os.O_CREATE, 0o600)
+	f, err := openLock(Path(config), true)
 	if err != nil {
+		if errors.Is(err, ErrNotRegular) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("signer: the config's lock: %w", err)
 	}
 	got, err := tryLock(f)
@@ -78,9 +98,10 @@ func (l *Lock) Close() error {
 }
 
 // Holder says whether a process holds the lock for config, and its pid when
-// it could be read. A config never locked has no holder.
+// it could be read. A config never locked has no holder. A lock path that
+// holds anything but a regular file is an ErrNotRegular.
 func Holder(config string) (pid int, held bool, err error) {
-	f, err := os.OpenFile(Path(config), os.O_RDWR, 0)
+	f, err := openLock(Path(config), false)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return 0, false, nil
@@ -106,4 +127,27 @@ func readPID(f *os.File) int {
 		return 0
 	}
 	return pid
+}
+
+// notRegular is the error for a lock path that holds something else, or nil
+// when it holds a regular file or nothing.
+func notRegular(path string) error {
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return &notRegularError{path: path}
+	}
+	return nil
+}
+
+// checkRegular closes f and refuses it when it is not a regular file.
+func checkRegular(f *os.File, path string) (*os.File, error) {
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, &notRegularError{path: path}
+	}
+	return f, nil
 }
